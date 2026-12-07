@@ -52,10 +52,25 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    echo "JAVA_HOME=${JAVA_HOME:-not-set}"
+
+                    echo "===== JAVA ====="
+                    echo "JAVA_HOME=$JAVA_HOME"
                     java -version
+
+                    echo "===== MAVEN ====="
                     mvn -version
+
+                    echo "===== GIT ====="
+                    git --version
+
+                    echo "===== DOCKER ====="
+                    echo "DOCKER PATH=$(command -v docker)"
                     docker --version
+
+                    echo "===== DOCKER CONTEXT ====="
+                    docker context show
+
+                    echo "===== DOCKER DAEMON ====="
                     docker info
                 '''
             }
