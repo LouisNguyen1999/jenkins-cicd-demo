@@ -104,10 +104,22 @@ pipeline {
                 withEnv(["PATH+DOCKER=/Users/lennx/.docker/bin"]) {
                     sh '''
                         set -eu
-                        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
 
-                        docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
-                        -p "$APP_PORT:8081" "$IMAGE_NAME:$BUILD_NUMBER"
+                        echo "===== STOP OLD CONTAINER ====="
+
+                        if docker container inspect "$CONTAINER_NAME" >/dev/null 2>&1; then
+                            docker rm -f "$CONTAINER_NAME"
+                        fi
+
+                        echo "===== DEPLOY NEW CONTAINER ====="
+
+                        docker run -d \
+                        --name "$CONTAINER_NAME" \
+                        --restart unless-stopped \
+                        -p "$APP_PORT:8081" \
+                        "$IMAGE_NAME:$BUILD_NUMBER"
+
+                        echo "===== CONTAINER STATUS ====="
 
                         docker ps --filter "name=^/${CONTAINER_NAME}$"
                     '''
