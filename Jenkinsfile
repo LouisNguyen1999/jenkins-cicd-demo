@@ -21,6 +21,8 @@ pipeline {
         IMAGE_NAME = 'jenkins-demo-api'
         CONTAINER_NAME = 'jenkins-demo-api'
         APP_PORT = '8081'
+
+        PATH+DOCKER = '/Users/lennx/.docker/bin'
     }
 
     stages {
