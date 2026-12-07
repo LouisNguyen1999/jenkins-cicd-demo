@@ -1,0 +1,11 @@
+.git
+.gitignore
+.idea
+.vscode
+README.md
+Jenkinsfile
+src/
+target/*-sources.jar
+target/*-javadoc.jar
+*.log
+.DS_Store
