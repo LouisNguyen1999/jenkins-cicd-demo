@@ -1,6 +1,16 @@
 pipeline {
     agent any
 
+    tools {
+        jdk 'JDK17'
+        maven 'Maven3'
+    }
+
+    options {
+        skipDefaultCheckout(true)
+        disableConcurrentBuilds()
+    }
+
     parameters {
         string(name: 'GITHUB_REPO_URL', defaultValue: '', description: 'Optional HTTPS/SSH repository URL; blank uses the Pipeline job SCM checkout')
         string(name: 'GIT_BRANCH', defaultValue: 'main', description: 'Branch to build when GITHUB_REPO_URL is set')
