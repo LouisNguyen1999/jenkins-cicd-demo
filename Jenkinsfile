@@ -21,8 +21,6 @@ pipeline {
         IMAGE_NAME = 'jenkins-demo-api'
         CONTAINER_NAME = 'jenkins-demo-api'
         APP_PORT = '8081'
-
-        PATH+DOCKER = '/Users/lennx/.docker/bin'
     }
 
     stages {
@@ -50,29 +48,31 @@ pipeline {
 
         stage('Environment Verification') {
             steps {
-                sh '''
-                    set -eu
+                withEnv(["PATH+DOCKER=/Users/lennx/.docker/bin"]) {
+                    sh '''
+                        set -eu
 
-                    echo "===== JAVA ====="
-                    echo "JAVA_HOME=$JAVA_HOME"
-                    java -version
+                        echo "===== JAVA ====="
+                        echo "JAVA_HOME=$JAVA_HOME"
+                        java -version
 
-                    echo "===== MAVEN ====="
-                    mvn -version
+                        echo "===== MAVEN ====="
+                        mvn -version
 
-                    echo "===== GIT ====="
-                    git --version
+                        echo "===== GIT ====="
+                        git --version
 
-                    echo "===== DOCKER ====="
-                    echo "DOCKER PATH=$(command -v docker)"
-                    docker --version
+                        echo "===== DOCKER ====="
+                        echo "DOCKER PATH=$(command -v docker)"
+                        docker --version
 
-                    echo "===== DOCKER CONTEXT ====="
-                    docker context show
+                        echo "===== DOCKER CONTEXT ====="
+                        docker context show
 
-                    echo "===== DOCKER DAEMON ====="
-                    docker info
-                '''
+                        echo "===== DOCKER DAEMON ====="
+                        docker info
+                    '''
+                }
             }
         }
 
@@ -89,23 +89,29 @@ pipeline {
 
         stage('Docker Build') {
             steps {
-                sh '''
-                    set -eu
-                    docker build -t "$IMAGE_NAME:$BUILD_NUMBER" -t "$IMAGE_NAME:latest" .
-                    docker image ls "$IMAGE_NAME"
-                '''
+                withEnv(["PATH+DOCKER=/Users/lennx/.docker/bin"]) {
+                    sh '''
+                        set -eu
+                        docker build -t "$IMAGE_NAME:$BUILD_NUMBER" -t "$IMAGE_NAME:latest" .
+                        docker image ls "$IMAGE_NAME"
+                    '''
+                }
             }
         }
 
         stage('Docker Deploy') {
             steps {
-                sh '''
-                    set -eu
-                    docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
-                    docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \\
-                      -p "$APP_PORT:8081" "$IMAGE_NAME:$BUILD_NUMBER"
-                    docker ps --filter "name=^/${CONTAINER_NAME}$"
-                '''
+                withEnv(["PATH+DOCKER=/Users/lennx/.docker/bin"]) {
+                    sh '''
+                        set -eu
+                        docker rm -f "$CONTAINER_NAME" 2>/dev/null || true
+
+                        docker run -d --name "$CONTAINER_NAME" --restart unless-stopped \
+                        -p "$APP_PORT:8081" "$IMAGE_NAME:$BUILD_NUMBER"
+
+                        docker ps --filter "name=^/${CONTAINER_NAME}$"
+                    '''
+                }
             }
         }
 
