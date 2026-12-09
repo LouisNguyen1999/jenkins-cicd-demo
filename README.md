@@ -1,149 +1,167 @@
-# Jenkins Demo Employee API
+# Jenkins Demo Fullstack Employee Directory
 
-A single-module Spring Boot 3 REST API for learning GitHub → Jenkins → Maven → Docker Desktop CI/CD. It uses Java 17, an in-memory store, Jakarta validation, JUnit 5, Mockito, and JaCoCo.
+A learning monorepo that combines the existing Spring Boot employee API with a React/TypeScript dashboard, Nginx reverse proxy, Docker Compose, and a unified Jenkins pipeline. Backend API contracts and production Java classes are preserved. The previous backend pipeline is backed up as `Jenkinsfile.backend-backup`.
 
-## Architecture and structure
-
-The controller handles HTTP and maps DTOs; the service contains employee operations; the repository stores immutable employee records in a concurrent map. A global `@RestControllerAdvice` handles validation and missing employees. Two sample employees are loaded at startup. Changes are lost when the process restarts.
+## Architecture
 
 ```text
-src/main/java/com/example/jenkinsdemo/
-├── controller/       # Employee REST and health endpoints
-├── dto/              # Validated request and response types
-├── entity/           # Employee record
-├── exception/        # Not-found and global error handling
-├── repository/       # In-memory store and sample data
-├── service/          # Business operations
-└── JenkinsDemoApplication.java
-src/main/resources/application.yml
-src/test/java/com/example/jenkinsdemo/{controller,service}/
-Dockerfile  Jenkinsfile  pom.xml  README.md
+Browser :8080 → React static app (Nginx) → /api/* reverse proxy → Spring Boot :8081
+Jenkins → checkout → backend build/test → frontend lint/test/build → two Docker images
+        → Compose deployment → backend + frontend/proxy smoke tests
 ```
 
-## Run locally on macOS
+The frontend uses relative `/api/...` URLs, so browser traffic stays same-origin. The app listens on `http://localhost:8080`; the backend remains directly available on `http://localhost:8081`. Compose binds both ports to `127.0.0.1`. The backend's in-memory employee data resets after a restart.
 
-Install JDK 17, Maven 3.8+, Git, and Docker Desktop. Start Docker Desktop before using its CLI. Check tools:
+## Repository layout
 
-```bash
-java -version
-mvn -version
-git --version
-docker --version
-docker info
+```text
+backend/    Existing Java API, tests, pom.xml, Dockerfile, .dockerignore
+frontend/   React + TypeScript + Vite, Vitest tests, Nginx config and Dockerfile
+deployment/ docker-compose.yml
+Jenkinsfile Unified Declarative pipeline
+Jenkinsfile.backend-backup  Previous backend-only pipeline
 ```
 
+## Local development and validation
+
+Requirements: Java 17, Maven, Node.js 22.12+, npm, Git, Docker Desktop, and Compose v2. Node 22.23 meets [Vite's current Node requirement](https://vite.dev/guide/).
+
+Backend:
+
 ```bash
-mvn clean
-mvn compile
-mvn test
-mvn package
+cd backend
+mvn clean verify
 java -jar target/jenkins-demo-api.jar
 ```
 
-Alternatively:
+The API endpoints are `GET/POST /api/employees`, `GET/PUT/DELETE /api/employees/{id}`, and `GET /api/health`. Maven generates `target/jenkins-demo-api.jar`, JUnit XML under `target/surefire-reports/`, and JaCoCo HTML at `target/site/jacoco/index.html`.
+
+Frontend checks:
 
 ```bash
-mvn clean package
-docker build -t jenkins-demo-api:local .
-docker run --rm --name jenkins-demo-api -p 8081:8081 jenkins-demo-api:local
+cd frontend
+npm ci
+npm run lint
+npm run test
+npm run build
 ```
 
-The API listens on 8081 (`SERVER_PORT` can override it). The Dockerfile uses a Java 17 Temurin Alpine runtime and runs as an unprivileged user.
+Vitest tests cover dashboard and list rendering, loading/error states, search, native form validation, and create API interaction. `npm ci` installs from the committed lockfile. [Vitest guide](https://vitest.dev/guide/)
 
-## API examples
+For local React development, run the backend on 8081 and start Vite with `npm run dev`. `vite.config.ts` proxies `/api` to the backend for development; production API routing is provided by Nginx in Compose.
+
+## Docker and safe first deployment
+
+Build and validate both images **before** stopping any existing backend:
 
 ```bash
-curl -i http://localhost:8081/api/health
-curl -i http://localhost:8081/api/employees
+(cd backend && mvn -B clean verify)
+(cd frontend && npm ci && npm run lint && npm run test && npm run build)
+docker build -f backend/Dockerfile -t jenkins-demo-api-backend:local backend
+docker build -f frontend/Dockerfile -t jenkins-demo-api-frontend:local frontend
+```
+
+The existing standalone container may be named `jenkins-demo-api` and hold port 8081. Inspect its image, running state, published ports, and startup settings first:
+
+```bash
+docker inspect --format 'image={{.Config.Image}} id={{.Image}} running={{.State.Running}} ports={{json .NetworkSettings.Ports}} entrypoint={{json .Config.Entrypoint}} cmd={{json .Config.Cmd}} restart={{json .HostConfig.RestartPolicy}}' jenkins-demo-api
+```
+
+The Jenkins deployment stage inspects the old container and image, logging startup/port/image details and environment variable names without printing values. It verifies the old image exists, then stops (never removes) the old container only after backend tests, frontend checks/build, and both image builds pass. Compose uses a separate backend container name and reclaims host port 8081, so expect a short backend interruption during cutover. The legacy container and image remain for rollback.
+
+**Port allocation:** Jenkins 2.580.3 now listens on `127.0.0.1:8090`, and its saved Jenkins URL is `http://localhost:8090/`. This frees the requested frontend port 8080. The Jenkinsfile still checks for a non-Compose listener on 8080 and aborts before stopping the old backend if another process claims it.
+
+Manual Compose launch, after checks and image builds:
+
+```bash
+docker stop jenkins-demo-api  # only when the legacy container is running
+IMAGE_TAG=local docker compose -f deployment/docker-compose.yml up --no-build -d --remove-orphans
+docker compose -f deployment/docker-compose.yml ps
+```
+
+Or let Compose build images with `IMAGE_TAG=local docker compose -f deployment/docker-compose.yml up --build -d --remove-orphans`, after resolving any existing listener on 8081.
+
+Smoke checks:
+
+```bash
+curl --fail http://localhost:8081/api/health
+curl --fail http://localhost:8081/api/employees
+curl --fail http://localhost:8080/
+curl --fail http://localhost:8080/api/employees
+```
+
+CRUD examples:
+
+```bash
 curl -i http://localhost:8081/api/employees/1
-curl -i -X POST http://localhost:8081/api/employees \
+curl -i -X POST http://localhost:8080/api/employees \
   -H 'Content-Type: application/json' \
   -d '{"name":"Taylor Kim","email":"taylor@example.com","department":"Platform","salary":88000.00}'
-curl -i -X PUT http://localhost:8081/api/employees/1 \
+curl -i -X PUT http://localhost:8080/api/employees/1 \
   -H 'Content-Type: application/json' \
   -d '{"name":"Alex Morgan","email":"alex@example.com","department":"Platform","salary":99000.00}'
-curl -i -X DELETE http://localhost:8081/api/employees/2
+curl -i -X DELETE http://localhost:8080/api/employees/2
 ```
 
-List/get/update return 200, create returns 201 with `Location`, delete returns 204, missing IDs return 404, and invalid bodies return 400. Actuator health is at `/actuator/health`.
+Inspect image/container state with `docker image ls jenkins-demo-api-backend`, `docker image ls jenkins-demo-api-frontend`, `docker ps --filter name=jenkins-demo-api`, and `docker compose -f deployment/docker-compose.yml logs --tail=100`.
 
-Inspect containers and images:
+### Rollback to the original backend
+
+The pipeline retains the original container and does not retag or prune its image. If deployment or smoke checks fail, Jenkins brings down the new Compose services and restarts the legacy container if it was running before cutover. Manual rollback:
 
 ```bash
-docker image ls jenkins-demo-api
-docker ps --filter name=jenkins-demo-api
-docker logs jenkins-demo-api
-docker stop jenkins-demo-api
-docker rm jenkins-demo-api
+docker compose -f deployment/docker-compose.yml down --remove-orphans
+docker start jenkins-demo-api
+docker inspect --format 'running={{.State.Running}} image={{.Config.Image}} image_id={{.Image}} ports={{json .NetworkSettings.Ports}}' jenkins-demo-api
+curl --fail http://localhost:8081/api/health
 ```
 
-## Push to GitHub
+The old image ID and launch configuration remain attached to the stopped container. Once the fullstack deployment is validated, the retained container can be removed manually if you choose.
 
-Create an empty repository on GitHub. Then from this directory:
+## Jenkins on macOS Apple Silicon
+
+The Jenkinsfile reuses existing tools `JDK17` and `Maven3`; it does not reinstall or reconfigure Jenkins. The Jenkins service port was moved from 8080 to 8090 to free the frontend port; open Jenkins at `http://localhost:8090/`. The executing agent also needs Node 22.12+, npm, Git, Docker CLI, Docker Compose v2, Python 3, and curl. It adds `/opt/homebrew/bin` for Homebrew and preserves `/Users/lennx/.docker/bin`, already used by the working backend pipeline. It checks tool versions and `docker info` before building. Confirm that the **Jenkins service** environment, not only Terminal, can access these paths and Docker Desktop. Do not loosen socket permissions to hide an account/context mismatch.
+
+Keep the existing Pipeline job, GitHub repository URL, credentials, and `main` branch. Keep Script Path `Jenkinsfile`; leave tool names unchanged. The file polls SCM every five minutes (`H/5 * * * *`). Remove a duplicate job-level poll trigger if present. Optional URL/branch/credential parameters support manual runs; never put secrets in URLs or source.
+
+## Jenkins stages
+
+| Stage | Command/action | Expected outcome and failure behavior |
+| --- | --- | --- |
+| Checkout | SCM checkout or configured URL/branch; prints branch and commit | Correct revision is identified; SCM or credential errors stop the build |
+| Environment Verification | Java, Maven, Node, npm, Git, Docker/Compose versions; `docker info` | All tools and daemon are reachable; failure stops before builds or deployment |
+| Backend Clean | `cd backend && mvn -B clean` | Stale output removed; Maven failure stops pipeline |
+| Backend Compile | `mvn -B compile` in backend | Java sources compile; compiler error stops pipeline |
+| Backend Unit Test | `mvn -B test` in backend | JUnit passes; failures stop pipeline; JaCoCo records coverage |
+| Backend Package | `mvn -B package -DskipTests` | Executable JAR archived at `backend/target/jenkins-demo-api.jar` |
+| Frontend Install & Test | `npm ci`, `npm run lint`, `npm run test`, `npm run build` in frontend | Lockfile install, lint, Vitest, and production build pass; any failure prevents Docker work |
+| Docker Build | Build backend and frontend images tagged with Jenkins build number; tag `latest` | Both ARM64-native Desktop images are listed; either build failure prevents deploy |
+| Docker Deploy | Inspect and retain legacy container/image, stop it if running, Compose up with shared image tag | Services run on 8081/8080; failure invokes rollback |
+| Smoke Test | Retry backend health, employee API, frontend, and Nginx-proxied API | All four URLs return success; a failure invokes rollback |
+| Post actions | Publish backend Surefire XML, archive JaCoCo, report outcome, clean workspace | Jenkins holds reports/artifacts; successful containers stay running |
+
+## GitHub automation and repository safety
+
+Keep the existing repository and `main` branch. The moved files retain their Git history; once you are ready, stage and commit the monorepo normally, then push with the existing HTTPS credential helper or SSH key:
 
 ```bash
-git init
-git add .
-git commit -m "Create Jenkins demo employee API"
-git branch -M main
-git remote add origin https://github.com/YOUR_ACCOUNT/jenkins-demo-api.git
-git push -u origin main
+git status --short
+git add -A
+git commit -m "Extend demo with React employee dashboard"
+git push origin main
 ```
 
-Replace `YOUR_ACCOUNT`. For HTTPS, use a GitHub Personal Access Token through Git's credential prompt/helper, never in the remote URL or source. Or configure an SSH key and use `git@github.com:YOUR_ACCOUNT/jenkins-demo-api.git`. For a private repo, save a token or SSH key as a Jenkins credential and refer to its ID. Public repos need no credentials.
+No force push or history rewrite is needed. This work has not committed, pushed, or changed Jenkins job configuration.
 
-## Configure Jenkins on macOS
-
-### Tools and Docker Desktop access
-
-In **Manage Jenkins → Tools** (older Jenkins: **Global Tool Configuration**), configure JDK 17 and Maven, or install them on the build agent. Ensure Git is available. Jenkins does not necessarily inherit the interactive Terminal PATH: set `JAVA_HOME` and `PATH` in the agent/service launch environment or node properties. Verify the environment in the pipeline log.
-
-Docker commands must run on an agent with Docker Desktop access. Docker Desktop exposes its daemon to the logged-in macOS user through the active Docker context/socket. Run the agent as that user where practical, start Docker Desktop at login, and check `docker context show` and `docker info` as the Jenkins process user. A service running in another account or outside the desktop session may not see the socket. If `docker info` fails, check Docker Desktop is running, `DOCKER_HOST`, `DOCKER_CONTEXT`, active context, and the agent launch environment; restart the agent after environment changes. Avoid broad socket permissions.
-
-The pipeline deploys on the agent's Docker daemon, binds host port 8081, and replaces the container named `jenkins-demo-api`. Ensure the port is available and disable concurrent builds for this job.
-
-### Create a Pipeline job
-
-1. Install/enable Jenkins Pipeline and Git plugins.
-2. Choose **New Item → Pipeline**.
-3. Under **Pipeline script from SCM**, choose Git, enter the HTTPS/SSH repository URL, set branch `main`, configure credentials only for a private repository, and use `Jenkinsfile` as Script Path.
-4. Save and choose **Build Now**. With SCM configuration, `checkout scm` uses the configured repository and branch.
-5. Alternatively use an inline Pipeline script: the parameters `GITHUB_REPO_URL` and `GIT_BRANCH` select a repository and branch; `GIT_CREDENTIALS_ID` optionally names a Jenkins credential for a private repo.
-
-Install Java, Maven, Git, Docker CLI, and curl on the executing agent, not only on the Jenkins controller. Configure named tools in Jenkins or its PATH. Do not place secrets in Jenkinsfile or repository URLs.
-
-## Jenkins pipeline stages
-
-| Stage | What it runs and why | Expected result | Failure action |
-| --- | --- | --- | --- |
-| Checkout | Jenkins SCM checkout or configured Git URL/branch; prints branch and commit | Source revision is identified | Check URL, branch, network, Git plugin, credentials |
-| Environment Verification | `java -version`, `mvn -version`, `docker --version`, `docker info` | Java 17, Maven and working Docker daemon shown | Fix agent PATH/JAVA_HOME, tool setup or Docker Desktop access |
-| Maven Clean | `mvn clean` removes stale output | `target` cleared | Check Maven and workspace permissions |
-| Maven Compile | `mvn compile` | Java sources compile | Fix compiler errors or JDK selection |
-| Unit Test | `mvn test`; produces Surefire XML and JaCoCo report | Tests pass | Pipeline stops on failed tests; inspect test output |
-| Maven Package | `mvn package -DskipTests` after tests; archives executable JAR | `target/jenkins-demo-api.jar` fingerprinted | Inspect Maven/Spring Boot packaging errors |
-| Docker Build | Builds `jenkins-demo-api:<BUILD_NUMBER>` and `jenkins-demo-api:latest` | Both tags shown by Docker | Check daemon, Dockerfile, disk space |
-| Docker Deploy | Removes old named container, runs new one with restart policy and port mapping | One app container on host port 8081 | Check port, daemon, container logs, build concurrency |
-| Verify Application | Retries health URL up to 60s, then fetches employees | Both endpoints return successful responses | Inspect `docker logs`, startup, port mapping |
-| Post actions | Always publishes JUnit XML, archives JaCoCo, removes workspace, prints outcome | Reports in Jenkins; container remains running | Inspect report/artifact permissions and console log |
-
-JUnit results are published even if a later stage fails. `/api/health` is this app's route; Actuator separately supplies `/actuator/health`. JaCoCo HTML is under `target/site/jacoco/` and Surefire XML under `target/surefire-reports/`.
-
-## Trigger from GitHub pushes
-
-For **Pipeline script from SCM**, enable **GitHub hook trigger for GITScm polling**. In GitHub repository settings add a webhook at `https://YOUR_JENKINS_HOST/github-webhook/`, content type `application/json`, push events. Jenkins must be reachable from GitHub through a secured endpoint or approved webhook relay. If Jenkins is local and cannot receive inbound requests, configure **Poll SCM**, for example `H/5 * * * *`. Pushes then build, test, package, and deploy.
+The Jenkinsfile uses polling because GitHub cannot normally call a localhost Jenkins instance. A future webhook needs a secured, reachable endpoint and the GitHub plugin; configure `https://YOUR_JENKINS_HOST/github-webhook/` for push events. Do not expose the Jenkins dashboard publicly just to receive webhooks.
 
 ## Troubleshooting
 
-- `mvn: command not found` or incorrect Java: configure JDK/Maven or the agent PATH; inspect Environment Verification and restart the agent after changing its launch environment.
-- Java release/class version errors: select JDK 17 for Jenkins.
-- Maven cannot download dependencies: check network/proxy and Maven Central or mirror access.
-- `docker: command not found`: install Docker Desktop CLI and add it to the agent PATH; Terminal's PATH may differ.
-- Docker daemon connection failure: start Docker Desktop and verify context/socket as the Jenkins user with `docker info`.
-- Port 8081 is busy: stop the other listener or update the port consistently in application settings, pipeline and health check.
-- Container exits or times out: inspect `docker ps -a`, `docker logs jenkins-demo-api`, and `docker inspect jenkins-demo-api`.
-- GitHub authentication failure: use Jenkins credentials for private repos and verify credential ID, URL, and branch. Never embed a token.
-- Webhook does not run: inspect GitHub delivery and Jenkins reachability/plugin setup; use Poll SCM when inbound access is unavailable.
-- Conflicting deploys: disable concurrent Jenkins builds because they replace the same named container.
-
-JaCoCo reports can also be generated locally with `mvn test` or `mvn verify`; open `target/site/jacoco/index.html`.
+- **Maven cache lock:** configure the Jenkins Maven user to write its local repository. This execution session could only verify the backend using a writable temporary copy of the existing cache.
+- **Mockito cannot attach:** tests use Mockito's subclass mock maker because the existing tests need standard class mocks, not inline/final-class mocking.
+- **Node/npm missing in Jenkins:** check service PATH and `/opt/homebrew/bin`, then restart the agent if its launch environment changes.
+- **Docker daemon unavailable:** start Docker Desktop and check the active context/socket as the Jenkins user. Environment Verification fails before any container is stopped.
+- **Port 8081 occupied:** inspect `docker ps` and `lsof -nP -iTCP:8081 -sTCP:LISTEN`. Only the legacy named backend is stopped, and only after all checks and both image builds pass.
+- **Frontend works but API does not:** inspect Compose logs and ensure Nginx `proxy_pass` preserves `/api/...` on the shared network.
+- **Smoke-test failure:** inspect Compose logs; use the rollback commands above to restore the legacy backend.
+- **Wrong image architecture:** official Temurin, Node, and Nginx images support Apple Silicon; the pipeline uses Docker Desktop's native architecture unless a platform override is explicitly added.

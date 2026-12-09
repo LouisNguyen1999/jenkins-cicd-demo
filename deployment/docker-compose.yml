@@ -1,0 +1,33 @@
+services:
+  backend:
+    image: ${BACKEND_IMAGE:-jenkins-demo-api-backend}:${IMAGE_TAG:-local}
+    build:
+      context: ../backend
+      dockerfile: Dockerfile
+    container_name: jenkins-demo-api-backend
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: 8081
+    ports:
+      - "127.0.0.1:8081:8081"
+    networks:
+      - jenkins-demo-api
+
+  frontend:
+    image: ${FRONTEND_IMAGE:-jenkins-demo-api-frontend}:${IMAGE_TAG:-local}
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    container_name: jenkins-demo-api-frontend
+    restart: unless-stopped
+    depends_on:
+      - backend
+    ports:
+      - "127.0.0.1:8080:80"
+    networks:
+      - jenkins-demo-api
+
+networks:
+  jenkins-demo-api:
+    name: jenkins-demo-api-network
+    driver: bridge
